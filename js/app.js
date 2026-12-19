@@ -8,7 +8,8 @@ const params = {
   boardOn: false, boardW: 300, boardH: 200, boardRound: false, boardPreview: false,
   engrave: false, exportAlpha: false,
 };
-const defaultEdits = {algo: 'jarvis', brightness: 0, contrast: 0, gamma: 1, usRadius: 0, usAmount: 0};
+const defaultEdits = {algo: 'jarvis', brightness: 0, contrast: 0, gamma: 1, usRadius: 0, usAmount: 0, smartEnhance: false, autoEnhance: false, autoStrength: 70, shadows: 0, midtones: 0, highlights: 0};
+const adjustmentProps = ['brightness','contrast','gamma','usRadius','usAmount','autoStrength','shadows','midtones','highlights'];
 const cropUI = {layer: null, rect: null, scale: 1, drag: null};
 const stage = $('stage'), wrap = $('boardWrap'), preview = $('previewCanvas'), overlay = $('editCanvas');
 const previewArt = canvas(1,1);
@@ -36,6 +37,7 @@ function requestPreview(){
   if (!frame) frame = requestAnimationFrame(() => {
     frame = 0;
     drawPreview();
+    if(!state.drag)syncSmartStatus();
   });
 }
 
@@ -57,6 +59,7 @@ function previewImage(ctx,layer,scale,look){
   const rasterScale = Math.min(scale, params.dpi/25.4, 1150/Math.max(layer.w,layer.h));
   const key = [Math.round(layer.w*rasterScale),Math.round(layer.h*rasterScale),layer.w,layer.h,
     layer.brightness,layer.contrast,layer.gamma,layer.usRadius,layer.usAmount,layer.algo,
+    layer.smartEnhance,layer.autoEnhance,layer.autoStrength,layer.shadows,layer.midtones,layer.highlights,
     layer.invert, params.material, params.dpi,look].join(':');
   let cache = imageCache.get(layer);
   if (!cache || ((cache.key !== key || cache.crop !== layer.crop) && state.drag?.kind !== 'resize')){
@@ -77,7 +80,7 @@ function currentLook(){
 }
 
 function currentNativeKey(){
-  return JSON.stringify([params.dpi,params.boardOn,params.boardW,params.boardH,params.boardRound,
+  return JSON.stringify([params.dpi,params.material,params.boardOn,params.boardW,params.boardH,params.boardRound,
     state.layers.map(layer => {
       if (layer.type !== 'image') return layer;
       if (!sourceIds.has(layer.image)) sourceIds.set(layer.image,++sourceId);
@@ -556,7 +559,7 @@ function updateInfo(){
   const {width,height} = outputSize(surface,params.dpi);
   $('pxInfo').textContent = `${width} × ${height} px`;
   $('info').textContent = state.layers.length ? `${round1(surface.w)} × ${round1(surface.h)} mm` : '';
-  $('btnExport').disabled = $('btnMockup').disabled = exporting || !state.layers.length;
+  $('btnExport').disabled = $('btnWhiteJpg').disabled = $('btnMockup').disabled = exporting || !state.layers.length;
 }
 
 function renderLayers(){
@@ -593,6 +596,23 @@ function syncGeometry(){
   }
 }
 
+function syncSmartStatus(){
+  const image=currentImage(),button=$('btnSmart'),status=$('smartStatus');
+  if(!image)return;
+  button.textContent=image.smartEnhance?'Switch to manual':'One Click Engrave';
+  button.setAttribute('aria-pressed',String(!!image.smartEnhance));
+  if(!image.smartEnhance){status.textContent='Analyze the photo and automatically select the processing settings.';return;}
+  const recipe=smartRecipeFor(image,params.material,params.dpi);
+  $('algo').value=recipe.preserved?image.algo:recipe.algo;
+  if(recipe.preserved){
+    status.textContent='Original preserved: flat or high-contrast artwork.';
+    return;
+  }
+  status.textContent=recipe.label+' · '+recipe.algo+' · gamma '+recipe.gamma.toFixed(2)+
+    ' · tonal stretch '+Math.round(recipe.stretch*100)+'% · local detail '+Math.round(recipe.localAmount*100)+'% · estimated dots '+Math.round(recipe.coverage*100)+'% (from '+Math.round(recipe.originalCoverage*100)+'%) · '+
+    recipe.candidateCount+' candidates tested. Manual tone sliders remain available.';
+}
+
 function syncInspector(){
 
   const image = currentImage(), text = currentText();
@@ -601,10 +621,15 @@ function syncInspector(){
   $('cropCircle').checked = !!image?.crop?.circle;
   $('btnCropReset').disabled = !image?.crop;
   if (image){
-    for (const name of ['brightness','contrast','gamma','usRadius','usAmount']) $(name).value = $(name+'N').value = image[name];
+    for (const name of adjustmentProps) $(name).value = $(name+'N').value = image[name];
+    $('autoEnhance').checked = image.autoEnhance;
+    $('autoEnhance').disabled = !!image.smartEnhance;
+    $('autoStrength').disabled = $('autoStrengthN').disabled = !image.autoEnhance || !!image.smartEnhance;
     $('lockAspect').checked = image.lockAspect;
     $('invert').checked = image.invert;
     $('algo').value = image.algo;
+    $('algo').disabled = !!image.smartEnhance;
+    syncSmartStatus();
     for (const [id,prop] of [['flipX','flipX'],['flipY','flipY']]) $(id).setAttribute('aria-pressed',String(image[prop]));
   }
   if (text){
@@ -682,7 +707,7 @@ async function addImages(inputs){
     const shift = n ? 5*((n-1)%4+1) : 0;
     last = {type: 'image',name,image,w,h,x: baseX+shift,y: baseY+shift,rotation: 0,
       flipX: false,flipY: false,lockAspect: true,crop: null,
-      invert: MATERIALS[params.material].invert, ...defaultEdits};
+      invert: MATERIALS[params.material].invert, ...defaultEdits,smartEnhance:$('smartOnImport').checked};
     if (typeof result.value.preparedInvert === 'boolean'){ last.customInvert = true; last.invert = result.value.preparedInvert; }
     state.layers.push(last);
   }
@@ -1033,7 +1058,7 @@ $('btnCenter').onclick = () => {
   requestPreview();
 };
 
-for (const prop of ['brightness','contrast','gamma','usRadius','usAmount']){
+for (const prop of adjustmentProps){
   const slider = $(prop);
   const set = value => {
     if (currentImage()) currentImage()[prop] = value;
@@ -1043,10 +1068,29 @@ for (const prop of ['brightness','contrast','gamma','usRadius','usAmount']){
   slider.oninput = () => set(slider.valueAsNumber);
   bindNumber(prop+'N',set);
 }
+$('btnSmart').onclick = () => {
+  const image=currentImage();
+  if(!image)return;
+  image.smartEnhance=!image.smartEnhance;
+  if(image.smartEnhance){
+    // Existing manual controls stay as fine tuning; avoid stacking legacy auto.
+    image.autoEnhance=false;
+  }
+  syncInspector();requestPreview();
+};
+$('autoEnhance').onchange = e => {
+  const image = currentImage();
+  if (!image) return;
+  image.autoEnhance = e.target.checked;
+  syncInspector();
+  requestPreview();
+};
 $('btnResetAdj').onclick = () => {
   const image = currentImage();
   if (!image) return;
-  for (const name of ['brightness','contrast','gamma','usRadius','usAmount']) image[name] = defaultEdits[name];
+  for (const name of adjustmentProps) image[name] = defaultEdits[name];
+  image.autoEnhance = false;
+  image.smartEnhance = false;
   syncInspector();
   requestPreview();
 };
@@ -1172,7 +1216,7 @@ $('clearGuides').onclick = () => {
 let exporting = false;
 let exportController;
 $('cancelExport').onclick = () => exportController?.abort();
-async function download(mockup){
+async function download(mockup,whiteJpg = false){
   if (exporting || !state.layers.length) return;
   const job = {...params,exportAlpha: $('exportAlpha').checked};
   const layers = state.layers.map(layer => ({...layer}));
@@ -1187,13 +1231,13 @@ async function download(mockup){
   $('cancelExport').hidden = false;
   exporting = true;
   const status = $('exportStatus');
-  status.textContent = `Rendering ${mockup ? 'mockup' : 'engraving'} at ${dpi} DPI…`;
+  status.textContent = `Rendering ${mockup ? 'mockup' : whiteJpg ? 'white JPG' : 'engraving'} at ${dpi} DPI…`;
   updateInfo();
   try {
     await nextTask();
     if (mockup) await MATERIAL_PHOTOS[job.material]?.ready;
     const {blob,filename} = await renderDownload(layers,job,dpi,mockup,{
-      bitmap: ready, signal: controller.signal,
+      bitmap: ready, whiteJpg, signal: controller.signal,
       progress: value => { status.textContent = `Rendering ${dpi} DPI · ${Math.round(value*100)}%`; }
     });
     abortNative(controller.signal);
@@ -1214,6 +1258,7 @@ async function download(mockup){
 }
 $('btnExport').onclick = () => download(false);
 $('btnMockup').onclick = () => download(true);
+$('btnWhiteJpg').onclick = () => download(false,true);
 
 syncBoard();
 selectLayer(null);

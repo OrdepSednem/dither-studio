@@ -7,6 +7,8 @@ const path = require('path');
 const ROOT = __dirname;
 
 let html = fs.readFileSync(path.join(ROOT, 'dither-studio.html'), 'utf8');
+// Keep the directory entry point in sync with the modular source.
+fs.writeFileSync(path.join(ROOT, 'index.html'), html);
 
 html = html.replace(/<link rel="stylesheet" href="css\/style\.css(?:\?[^"]*)?">/,
   () => '<style>\n' + fs.readFileSync(path.join(ROOT, 'css/style.css'), 'utf8') + '</style>');

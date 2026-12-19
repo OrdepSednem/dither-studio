@@ -51,13 +51,14 @@ async function renderDownload(layers,job,dpi,mockup,options = {}){
   const surface = surfaceBounds(layers,job);
   const {width,height} = outputSize(surface,dpi);
   const size = `${Number(surface.w.toFixed(2))}x${Number(surface.h.toFixed(2))}mm`;
-  const prefix = mockup ? `mockup_${job.material}` : 'engraving';
-  const filename = `${prefix}_${size}_${dpi}dpi.${mockup ? 'jpg' : 'png'}`;
+  const prefix = mockup ? `mockup_${job.material}` : options.whiteJpg ? 'engraving_white' : 'engraving';
+  const filename = `${prefix}_${size}_${dpi}dpi.${mockup || options.whiteJpg ? 'jpg' : 'png'}`;
   if (!mockup || width*height > 12e6 || width > 8192 || height > 8192){
     const sampleDpi = mockup ? Math.min(dpi,job.dpi) : dpi;
     const bitmap = options.bitmap?.dpi === sampleDpi ? options.bitmap :
       await renderNative(layers,{...job,dpi:sampleDpi},options);
     const blob = mockup ? await encodeLargeMockup(bitmap,job,dpi,{width,height},options) :
+      options.whiteJpg ? await encodeWhiteJpeg(bitmap,options) :
       await encodeNativePng(bitmap,job.exportAlpha,options.signal);
     return {blob,filename};
   }

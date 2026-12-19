@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Laser Dither Studio</title>
 <style>
@@ -200,6 +201,7 @@
         <button id="prepareOpen" aria-haspopup="dialog">Prepare image before import</button></div><div class="btnrow"><button id="btnAddText">Add text</button>
         <button id="btnSample">Test image</button>
       </div>
+      <label class="check"><input type="checkbox" id="smartOnImport" checked> One Click Engrave on import</label>
       <input type="file" id="fileInput" accept="image/*" multiple hidden>
       <div id="layerList" aria-label="Layers, top to bottom"></div>
       <div class="btnrow">
@@ -210,6 +212,12 @@
     </div>
 
     <div id="imageEditor" hidden>
+
+    <div class="sec">
+      <h2>One Click Engrave</h2>
+      <div class="btnrow"><button id="btnSmart" class="primary" aria-pressed="false">One Click Engrave</button></div>
+      <p class="hint" id="smartStatus" role="status">Analyze the photo and automatically select the processing settings.</p>
+    </div>
 
     <div class="sec">
       <h2>Image transform</h2>
@@ -241,6 +249,12 @@
 
     <div class="sec">
       <h2>Adjustments</h2>
+      <label class="check"><input type="checkbox" id="autoEnhance"> Auto Enhance (material-aware)</label>
+      <p class="hint">Automatically balances photo tones and detail for the selected material. Switch off to compare the original processing.</p>
+      <div class="sliderRow"><label for="autoStrength">Strength</label><input type="range" id="autoStrength" min="0" max="100" step="1" value="70"><input type="number" aria-label="Strength value" id="autoStrengthN" min="0" max="100" step="1" value="70"></div>
+      <div class="sliderRow"><label for="shadows">Shadows</label><input type="range" id="shadows" min="-100" max="100" step="1" value="0"><input type="number" aria-label="Shadows value" id="shadowsN" min="-100" max="100" step="1" value="0"></div>
+      <div class="sliderRow"><label for="midtones">Midtones</label><input type="range" id="midtones" min="-100" max="100" step="1" value="0"><input type="number" aria-label="Midtones value" id="midtonesN" min="-100" max="100" step="1" value="0"></div>
+      <div class="sliderRow"><label for="highlights">Highlights</label><input type="range" id="highlights" min="-100" max="100" step="1" value="0"><input type="number" aria-label="Highlights value" id="highlightsN" min="-100" max="100" step="1" value="0"></div>
       <div class="sliderRow"><label>Brightness</label><input type="range" id="brightness" min="-100" max="100" step="1" value="0"><input type="number" id="brightnessN" min="-100" max="100" step="1" value="0"></div>
       <div class="sliderRow"><label>Contrast</label><input type="range" id="contrast" min="-100" max="100" step="1" value="0"><input type="number" id="contrastN" min="-100" max="100" step="1" value="0"></div>
       <div class="sliderRow"><label>Gamma</label><input type="range" id="gamma" min="0.1" max="3" step="0.01" value="1"><input type="number" id="gammaN" min="0.1" max="3" step="0.01" value="1"></div>
@@ -302,6 +316,7 @@
       <h2>Material</h2>
       <select id="material">
         <option value="mdf">MDF</option>
+        <option value="mdfwhite">White MDF</option>
         <option value="birch">Birchwood</option>
         <option value="rimu">Rimu</option>
         <option value="slate">Black slate</option>
@@ -342,7 +357,10 @@
       <div class="row"><label for="mockupDpi">Mockup DPI</label><input type="number" id="mockupDpi" min="10" max="1200" step="1" value="300"></div>
       <label class="check"><input type="checkbox" id="exportAlpha"> Transparent PNG background</label>
       <div class="btnrow">
-        <button id="btnExport" class="primary" disabled>Download PNG</button>
+        <button id="btnExport" disabled>Download PNG</button>
+        <button id="btnWhiteJpg" class="primary" disabled>Download white JPG</button>
+      </div>
+      <div class="btnrow">
         <button id="btnMockup" disabled>Download mockup JPG</button>
       </div>
       <button id="cancelExport" hidden>Cancel export</button>
@@ -419,6 +437,7 @@ const SLATE_BG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAsUAAAO/CAIAAACo
 /* ---------------- materials ---------------- */
 const MATERIALS = {
   mdf:    {burn:'#3a220e', invert:false, alpha:235},
+  mdfwhite:{burn:'#25211d', invert:false, alpha:245},
   birch:  {burn:'#3a220e', invert:false, alpha:235},
   rimu:   {burn:'#3a220e', invert:false, alpha:235},
   slate:  {burn:'#d3d7da', invert:true,  alpha:225},
@@ -448,6 +467,10 @@ function materialTile(mat){
   };
 
   switch(mat){
+    case 'mdfwhite': {
+      x.fillStyle='#f9f8f6';x.fillRect(0,0,S,S);
+      break;
+    }
     case 'mdf':
     case 'birch':
     case 'rimu': {
@@ -703,6 +726,242 @@ function gaussianBlur(arr, W, H, sigma){
 }
 
 
+/* Photo enhancement: global, crop-aware histogram + material tone curve.
+   Profiles are conservative starting points, not measured laser calibration. */
+const PHOTO_PROFILES = {
+  mdf:     {gamma:1.13, contrast:0.65, detail:0.42},
+  mdfwhite:{gamma:1.13, contrast:0.65, detail:0.42},
+  birch:   {gamma:1.25, contrast:0.75, detail:0.52},
+  rimu:    {gamma:1.32, contrast:0.58, detail:0.40},
+  slate:   {gamma:1.10, contrast:0.85, detail:0.55},
+  acrylic: {gamma:1.15, contrast:0.78, detail:0.42},
+  leather: {gamma:1.24, contrast:0.58, detail:0.35},
+  cork:    {gamma:1.30, contrast:0.52, detail:0.28},
+  glass:   {gamma:1.20, contrast:0.72, detail:0.38},
+  alu:     {gamma:1.05, contrast:0.80, detail:0.48},
+  tile:    {gamma:1.08, contrast:0.82, detail:0.48},
+};
+const clamp01 = v => Math.max(0,Math.min(1,v));
+const luma = (r,g,b) => 0.2126*r + 0.7152*g + 0.0722*b;
+
+function photoHistogram(img){
+  const hist = new Uint32Array(256);
+  let count = 0;
+  for (let j=0;j<img.data.length;j+=4){
+    if (img.data[j+3] < 128) continue;
+    hist[Math.round(luma(img.data[j],img.data[j+1],img.data[j+2]))]++;
+    count++;
+  }
+  if (!count) return {low:0,high:255,count};
+  function quantile(q){
+    const target = Math.max(1,Math.ceil(q*count));
+    let sum = 0;
+    for (let i=0;i<256;i++){
+      sum += hist[i];
+      if (sum >= target) return i;
+    }
+    return 255;
+  }
+  return {low:quantile(.01),high:quantile(.99),count};
+}
+
+function photoToneOffset(x,settings){
+  const offsets = [0,settings.shadows||0,settings.midtones||0,settings.highlights||0,0];
+  const index = Math.min(3,Math.floor(x*4));
+  const t = x*4-index, u = t*t*(3-2*t);
+  return (offsets[index]*(1-u)+offsets[index+1]*u)*.0012;
+}
+
+function photoToneLut(settings,stats,material){
+  const profile = PHOTO_PROFILES[material] || PHOTO_PROFILES.birch;
+  const amount = settings.autoEnhance ? clamp01((settings.autoStrength ?? 70)/100) : 0;
+  const lut = new Float32Array(256);
+  const low = stats?.low ?? 0, high = stats?.high ?? 255;
+  const range = high-low;
+  // Do not amplify noise in near-uniform images. Ramp correction in gradually.
+  const stretch = profile.contrast*amount*clamp01((range-24)/80);
+  for (let v=0;v<256;v++){
+    let x = v/255;
+    if (stretch > 0) x += (clamp01((v-low)/range)-x)*stretch;
+    // Compensate in engraving polarity (white means no burn).
+    if (amount > 0){
+      const burnLight = settings.invert ? 1-x : x;
+      const corrected = Math.pow(burnLight,1/profile.gamma);
+      x += ((settings.invert ? 1-corrected : corrected)-x)*amount;
+    }
+    lut[v] = clamp01(x+photoToneOffset(x,settings))*255;
+  }
+  return lut;
+}
+
+function photoDetail(settings,material){
+  const profile = PHOTO_PROFILES[material] || PHOTO_PROFILES.birch;
+  const strength = settings.autoEnhance ? clamp01((settings.autoStrength ?? 70)/100) : 0;
+  return {sigma:1.2,amount:profile.detail*strength};
+}
+
+// Normalized convolution excludes hidden pixels at transparent/cropped edges.
+function maskedGaussian(gray,mask,W,H,sigma){
+  const values = new Float32Array(gray.length);
+  for (let i=0;i<gray.length;i++) if (mask[i]) values[i]=gray[i];
+  const blurred = gaussianBlur(values,W,H,sigma);
+  const weights = gaussianBlur(Float32Array.from(mask),W,H,sigma);
+  for (let i=0;i<gray.length;i++) blurred[i] = weights[i]>1e-6 ? blurred[i]/weights[i] : gray[i];
+  return blurred;
+}
+
+/* One Click Engrave: deterministic model-free photo analysis and recipe selection.
+   Density targets are heuristic material starting points, not laser calibration. */
+const SMART_MATERIALS = {
+  mdf:{maxBurn:.54,stretch:.85,detail:.65},
+  mdfwhite:{maxBurn:.54,stretch:.85,detail:.65,maxGamma:6},
+  birch:{maxBurn:.52,stretch:.80,detail:.60},
+  rimu:{maxBurn:.50,stretch:.72,detail:.55},
+  slate:{maxBurn:.64,stretch:.82,detail:.60},
+  acrylic:{maxBurn:.57,stretch:.78,detail:.50},
+  leather:{maxBurn:.48,stretch:.68,detail:.45},
+  cork:{maxBurn:.46,stretch:.65,detail:.40},
+  glass:{maxBurn:.55,stretch:.72,detail:.50},
+  alu:{maxBurn:.65,stretch:.84,detail:.60},
+  tile:{maxBurn:.58,stretch:.80,detail:.55}
+};
+
+function smartStats(gray,mask){
+  const hist = new Uint32Array(256);
+  let count=0,sum=0;
+  for(let i=0;i<gray.length;i++) if(mask[i]){
+    const v=Math.round(gray[i]);hist[v]++;count++;sum+=v;
+  }
+  function quantile(q){
+    if (!count) return 0;
+    let n=0;for(let i=0;i<256;i++){n+=hist[i];if(n>=Math.max(1,count*q))return i;}
+    return 255;
+  }
+  let occupied=0,extremes=0;
+  for(let i=0;i<256;i++){
+    if(hist[i]>=Math.max(1,count*.0005))occupied++;
+    if(i<=5||i>=250)extremes+=hist[i];
+  }
+  return {hist,count,mean:count?sum/count:255,low:quantile(.01),median:quantile(.5),
+    high:quantile(.99),occupied,extremes:count?extremes/count:1};
+}
+function smartToneLut(stats,stretch,gamma,invert){
+  const lut=new Float32Array(256), range=stats.high-stats.low;
+  for(let v=0;v<256;v++){
+    // The analysis uses engraving polarity, where white is no burn.
+    const input=invert?255-v:v;
+    let x=input/255;
+    if(range>20)x+=(clamp01((input-stats.low)/range)-x)*stretch;
+    const result=Math.pow(clamp01(x),1/gamma)*255;
+    lut[v]=invert?255-result:result;
+  }
+  return lut;
+}
+function smartCoverage(stats,gamma,stretch){
+  const lut=smartToneLut(stats,stretch,gamma,false);
+  let sum=0;for(let i=0;i<256;i++)sum+=stats.hist[i]*(1-lut[i]/255);
+  return stats.count?sum/stats.count:0;
+}
+// White MDF calibration v3.1: one confirmed engraving series on a very dark
+// photo suggests a lower density limit. Interpolate up to the original limit
+// for brighter photos; never force a light photo to burn more dots.
+function smartTargetCoverage(stats,material,profile){
+  const original=1-stats.mean/255;
+  if(material!=='mdfwhite')return Math.min(original,profile.maxBurn);
+  const position=clamp01((stats.mean-35)/(120-35));
+  return Math.min(original,.35+(.54-.35)*position);
+}
+function smartGamma(stats,stretch,target,maxGamma=3.5){
+  let low=.65,high=maxGamma;
+  for(let i=0;i<18;i++){
+    const mid=(low+high)/2;
+    if(smartCoverage(stats,mid,stretch)>target)low=mid;else high=mid;
+  }
+  return (low+high)/2;
+}
+function smartLocalContrast(gray,mask,W,H,sigma,amount){
+  if(amount<=0||sigma<.5)return gray;
+  const blur=maskedGaussian(gray,mask,W,H,sigma);
+  for(let i=0;i<gray.length;i++) if(mask[i]){
+    const delta=gray[i]-blur[i];
+    gray[i]=Math.max(0,Math.min(255,gray[i]+Math.sign(delta)*Math.max(0,Math.abs(delta)-1)*amount));
+  }
+  return gray;
+}
+function smartDotMetrics(burn,gray,mask,W,H,reference,target){
+  // Compare dot coverage after averaging, not raw on/off pixels.
+  const rendered=maskedGaussian(Float32Array.from(burn,v=>255*(1-v)),mask,W,H,1.5);
+  const desired=maskedGaussian(gray,mask,W,H,1.5);
+  let dots=0,error=0,clipped=0,edge=0,edgeRef=0,n=0,edges=0;
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const i=y*W+x;if(!mask[i])continue;
+    n++;dots+=burn[i];error+=Math.abs(rendered[i]-desired[i]);
+    if((gray[i]<5||gray[i]>250)&&reference[i]>8&&reference[i]<247)clipped++;
+    if(x&&mask[i-1]){
+      edge+=Math.min(45,Math.abs(rendered[i]-rendered[i-1]));
+      edgeRef+=Math.min(45,Math.abs(reference[i]-reference[i-1]));edges++;
+    }
+    if(y&&mask[i-W]){
+      edge+=Math.min(45,Math.abs(rendered[i]-rendered[i-W]));
+      edgeRef+=Math.min(45,Math.abs(reference[i]-reference[i-W]));edges++;
+    }
+  }
+  if(!n)return {score:0,coverage:0};
+  const coverage=dots/n;
+  // Penalize over-dense dots and newly clipped tones, and reward useful
+  // local contrast only up to the reference detail level.
+  const fidelity=error/n/255;
+  const detailLoss=edges?Math.max(0,edgeRef-edge)/(edges*45):0;
+  const score=2.2*Math.abs(coverage-target)+1.4*clipped/n+2*fidelity+1.6*detailLoss;
+  return {score,coverage};
+}
+
+function chooseSmartRecipe(img,{material='mdf',invert=false,dpi=254,widthMm=64,heightMm=64} = {}){
+  const W=img.width,H=img.height,mask=new Uint8Array(W*H),gray=new Float32Array(W*H);
+  for(let i=0,j=0;i<gray.length;i++,j+=4){
+    mask[i]=img.data[j+3]>=128?1:0;
+    const v=luma(img.data[j],img.data[j+1],img.data[j+2]);gray[i]=invert?255-v:v;
+  }
+  const stats=smartStats(gray,mask), profile=SMART_MATERIALS[material]||SMART_MATERIALS.mdf;
+  const originalCoverage=1-stats.mean/255;
+  const base={stats,originalCoverage,material,algo:'jarvis',gamma:1,stretch:0,localAmount:0,localSigma:0,
+    coverage:originalCoverage,candidateCount:0,label:'Preserve original'};
+  // Flat artwork, text, line drawings and empty crops should never get
+  // automatic density compensation intended for photographic subjects.
+  if(!stats.count||stats.occupied<12||stats.extremes>.94||stats.high-stats.low<18)
+    return {...base,lut:smartToneLut(stats,0,1,invert),preserved:true};
+  const target=smartTargetCoverage(stats,material,profile);
+  const contrast=profile.stretch*clamp01((stats.high-stats.low-20)/80);
+  const sampleScale=Math.min(W/Math.max(1,widthMm*dpi/25.4),H/Math.max(1,heightMm*dpi/25.4));
+  const sigma=Math.max(.5,Math.min(48,.8*dpi/25.4));
+  const adaptiveGamma=smartGamma(stats,contrast,target,profile.maxGamma);
+  const referenceLut=smartToneLut(stats,contrast,adaptiveGamma,false);
+  const reference=Float32Array.from(gray,v=>referenceLut[Math.round(v)]);
+  smartLocalContrast(reference,mask,W,H,sigma*sampleScale,profile.detail*.65);
+  const recipes=[
+    {label:'Natural',stretch:contrast*.35,localAmount:0},
+    {label:'Tonal recovery',stretch:contrast,localAmount:0},
+    {label:'Balanced detail',stretch:contrast,localAmount:profile.detail*.65},
+    {label:'Shadow & texture recovery',stretch:contrast,localAmount:profile.detail},
+    {label:'Gentle texture',stretch:contrast*.6,localAmount:profile.detail*.40}
+  ];
+  let best=null, count=0;
+  for(const recipe of recipes){
+    const gamma=smartGamma(stats,recipe.stretch,target,profile.maxGamma);
+    const lut=smartToneLut(stats,recipe.stretch,gamma,false);
+    const tonal=Float32Array.from(gray,v=>lut[Math.round(v)]);
+    smartLocalContrast(tonal,mask,W,H,sigma*sampleScale,recipe.localAmount);
+    for(const algo of ['jarvis','stucki']){
+      const burn=ditherRows(tonal.slice(),W,H,mask,algo);
+      const metrics=smartDotMetrics(burn,tonal,mask,W,H,reference,target);
+      count++;
+      if(!best||metrics.score<best.score)best={...recipe,...metrics,gamma,algo};
+    }
+  }
+  return {...base,...best,target,candidateCount:count,localSigma:sigma,
+    lut:smartToneLut(stats,best.stretch,best.gamma,invert)};
+}
+
 function prepareDither(img, settings, pixelScale, fullHeight = img.height){
   const {width: W, height: H} = img;
   const p = img.data;
@@ -712,7 +971,15 @@ function prepareDither(img, settings, pixelScale, fullHeight = img.height){
   const mask = new Uint8Array(N);
   for (let i=0, j=0; i<N; i++, j+=4){
     mask[i] = p[j+3] >= 128 ? 1 : 0;
-    gray[i] = 0.2126*p[j] + 0.7152*p[j+1] + 0.0722*p[j+2];
+    gray[i] = luma(p[j],p[j+1],p[j+2]);
+  }
+
+  if (settings.smartLut){
+    for (let i=0;i<N;i++) gray[i] = settings.smartLut[Math.round(gray[i])];
+  }
+
+  if (settings.photoLut){
+    for (let i=0;i<N;i++) gray[i] = settings.photoLut[Math.round(gray[i])];
   }
 
   // brightness / contrast / gamma via LUT
@@ -727,6 +994,19 @@ function prepareDither(img, settings, pixelScale, fullHeight = img.height){
     lut[v] = o;
   }
   for (let i=0;i<N;i++) gray[i] = lut[Math.min(255, Math.max(0, Math.round(gray[i])))];
+
+  if (settings.smartLocal?.amount > 0) smartLocalContrast(gray,mask,W,H,settings.smartLocal.sigma*pixelScale,settings.smartLocal.amount);
+
+  // Conservative, thresholded detail recovery avoids amplifying fine noise.
+  if (settings.photoDetail?.amount > 0){
+    const blur = maskedGaussian(gray,mask,W,H,settings.photoDetail.sigma*pixelScale);
+    for (let i=0;i<N;i++) {
+      if (!mask[i]) continue;
+      const delta = gray[i]-blur[i];
+      const detail = Math.sign(delta)*Math.max(0,Math.abs(delta)-3);
+      gray[i] = Math.min(255,Math.max(0,gray[i]+detail*settings.photoDetail.amount));
+    }
+  }
 
   // unsharp mask
   if (settings.usRadius > 0 && settings.usAmount > 0){
@@ -819,6 +1099,63 @@ function drawSource(ctx, layer){
   ctx.restore();
 }
 
+// A single bounded histogram per source crop, reused for all render bands
+// and preview resolutions. Never normalize individual bands independently.
+const photoStatsCache = new WeakMap();
+function sourcePhotoStats(layer){
+  const crop = imageRegion(layer);
+  const key = JSON.stringify(crop);
+  let cached = photoStatsCache.get(layer.image);
+  if (cached?.key === key) return cached.stats;
+  const factor = Math.min(1,512/Math.max(crop.w,crop.h));
+  const w = Math.max(1,Math.round(crop.w*factor));
+  const h = Math.max(1,Math.round(crop.h*factor));
+  const sample = canvas(w,h);
+  const ctx = sample.getContext('2d',{willReadFrequently:true});
+  ctx.imageSmoothingQuality = 'high';
+  drawSource(ctx,{...layer,x:w/2,y:h/2,w,h,rotation:0,flipX:false,flipY:false});
+  const stats = photoHistogram(ctx.getImageData(0,0,w,h));
+  photoStatsCache.set(layer.image,{key,stats});
+  return stats;
+}
+const smartRecipeCache = new WeakMap();
+function smartRecipeFor(layer,material,dpi){
+  const crop=imageRegion(layer);
+  // Size and DPI affect the physical filter radius; crop and polarity affect
+  // histogram analysis. Keep a small bounded cache across preview/export.
+  const key=JSON.stringify([crop,layer.w,layer.h,material,dpi,!!layer.invert]);
+  let entries=smartRecipeCache.get(layer.image);
+  if(!entries){entries=new Map();smartRecipeCache.set(layer.image,entries);}
+  if(entries.has(key))return entries.get(key);
+  const nativeW=Math.max(1,Math.round(layer.w*dpi/25.4)),nativeH=Math.max(1,Math.round(layer.h*dpi/25.4));
+  const factor=Math.min(1,160/Math.max(nativeW,nativeH));
+  const w=Math.max(1,Math.round(nativeW*factor)),h=Math.max(1,Math.round(nativeH*factor));
+  const sample=canvas(w,h),ctx=sample.getContext('2d',{willReadFrequently:true});
+  ctx.imageSmoothingQuality='high';
+  drawSource(ctx,{...layer,x:w/2,y:h/2,w,h,rotation:0,flipX:false,flipY:false});
+  const result=chooseSmartRecipe(ctx.getImageData(0,0,w,h),{
+    material,invert:layer.invert,dpi,widthMm:layer.w,heightMm:layer.h});
+  if(entries.size>=4)entries.delete(entries.keys().next().value);
+  entries.set(key,result);
+  return result;
+}
+function photoSettings(layer,material,dpi=254){
+  if(layer.smartEnhance){
+    const recipe=smartRecipeFor(layer,material,dpi);
+    const manual={...layer,autoEnhance:false};
+    const tone=layer.shadows||layer.midtones||layer.highlights;
+    return {...manual,
+      ...(recipe.preserved?{}:{smartLut:recipe.lut,smartLocal:{sigma:recipe.localSigma,amount:recipe.localAmount},
+        algo:recipe.algo}),
+      ...(tone?{photoLut:photoToneLut(manual,null,material)}:{})};
+  }
+  const auto = layer.autoEnhance && layer.autoStrength > 0;
+  if (!auto && !layer.shadows && !layer.midtones && !layer.highlights) return layer;
+  return {...layer,
+    photoLut:photoToneLut(layer,auto ? sourcePhotoStats(layer) : null,material),
+    photoDetail:photoDetail(layer,material)};
+}
+
 function rasterImage(layer, region, scale, job, look){
   const w = Math.max(1, Math.round(region.w*scale));
   const h = Math.max(1, Math.round(region.h*scale));
@@ -828,7 +1165,7 @@ function rasterImage(layer, region, scale, job, look){
   const scaleX = w/region.w, scaleY = h/region.h;
   ctx.setTransform(scaleX, 0, 0, scaleY, -region.x*scaleX, -region.y*scaleY);
   drawSource(ctx, layer);
-  const {burn, mask} = ditherPixels(ctx.getImageData(0, 0, w, h), layer, scale/(job.dpi/25.4));
+  const {burn, mask} = ditherPixels(ctx.getImageData(0, 0, w, h), photoSettings(layer,job.material,job.dpi), scale/(job.dpi/25.4));
   const coverage = look === 'engraved' ? gaussianBlur(Float32Array.from(burn),
     w, h, Math.max(0.7, 0.08*scale)) : burn;
   const material = MATERIALS[job.material];
@@ -1007,13 +1344,14 @@ async function renderDownload(layers,job,dpi,mockup,options = {}){
   const surface = surfaceBounds(layers,job);
   const {width,height} = outputSize(surface,dpi);
   const size = `${Number(surface.w.toFixed(2))}x${Number(surface.h.toFixed(2))}mm`;
-  const prefix = mockup ? `mockup_${job.material}` : 'engraving';
-  const filename = `${prefix}_${size}_${dpi}dpi.${mockup ? 'jpg' : 'png'}`;
+  const prefix = mockup ? `mockup_${job.material}` : options.whiteJpg ? 'engraving_white' : 'engraving';
+  const filename = `${prefix}_${size}_${dpi}dpi.${mockup || options.whiteJpg ? 'jpg' : 'png'}`;
   if (!mockup || width*height > 12e6 || width > 8192 || height > 8192){
     const sampleDpi = mockup ? Math.min(dpi,job.dpi) : dpi;
     const bitmap = options.bitmap?.dpi === sampleDpi ? options.bitmap :
       await renderNative(layers,{...job,dpi:sampleDpi},options);
     const blob = mockup ? await encodeLargeMockup(bitmap,job,dpi,{width,height},options) :
+      options.whiteJpg ? await encodeWhiteJpeg(bitmap,options) :
       await encodeNativePng(bitmap,job.exportAlpha,options.signal);
     return {blob,filename};
   }
@@ -1100,22 +1438,25 @@ function nativeBitmap(surface,dpi){
   return {surface,dpi,width,height,stride,bits: new Uint8Array(stride*height)};
 }
 
-function layerScan(layer,surface,dpi){
+function layerScan(layer,surface,dpi,material){
   const scale = dpi/25.4;
   const region = exportRegion(layer,surface,scale);
   if (!region) return null;
   const {width,height} = outputSize(region,dpi);
   const blurry = sigma => boxesForGauss(sigma,3).reduce((sum,size) => sum+(size-1)/2,0);
   const unsharp = layer.usRadius > 0 && layer.usAmount > 0 ? blurry(layer.usRadius/2) : 0;
-  const sketch = layer.algo === 'sketch' ? blurry(Math.max(2,Math.min(width,height)*0.008)) : 0;
-  const halo = unsharp+sketch;
+  const settings = photoSettings(layer,material,dpi);
+  const sketch = settings.algo === 'sketch' ? blurry(Math.max(2,Math.min(width,height)*0.008)) : 0;
+  const detail = settings.photoDetail?.amount > 0 ? blurry(settings.photoDetail.sigma) : 0;
+  const local = settings.smartLocal?.amount > 0 ? blurry(settings.smartLocal.sigma) : 0;
+  const halo = unsharp+sketch+detail+local;
   const workRows = Math.floor(PREPROCESS_PIXELS/width);
   const available = workRows >= height ? height : workRows-2-2*halo;
   if (available < 1){
     throw new Error('These blur settings need an oversized work band. Reduce sharpening radius, choose a simpler algorithm, or lower Engraving DPI.');
   }
   const rows = Math.max(1,Math.min(Math.floor(NATIVE_BAND_PIXELS/width),available));
-  return {layer,region,width,height,halo,rows,scale,y:0,
+  return {layer,settings,region,width,height,halo,rows,scale,y:0,
     x0: Math.round((region.x-surface.x)*scale),y0: Math.round((region.y-surface.y)*scale)};
 }
 
@@ -1134,14 +1475,14 @@ function prepareLayerBand(scan,rows){
   ctx.imageSmoothingQuality = 'high';
   ctx.setTransform(scale,0,0,scale,-region.x*scale,-region.y*scale-start);
   drawSource(ctx,layer);
-  const {gray,mask} = prepareDither(ctx.getImageData(0,0,width,need),layer,1,height);
+  const {gray,mask} = prepareDither(ctx.getImageData(0,0,width,need),scan.settings,1,height);
   const first = (y-start)*width;
   const last = first+Math.min(rows+2,height-y)*width;
   const samples = gray.subarray(first,last);
   const opacity = mask.subarray(first,last);
   // Diffusion has already modified the first two future rows.
   if (scan.carry) samples.set(scan.carry);
-  const burn = ditherRows(samples,width,samples.length/width,opacity,layer.algo,rows,y);
+  const burn = ditherRows(samples,width,samples.length/width,opacity,scan.settings.algo,rows,y);
   scan.carry = samples.slice(rows*width);
   scan.y += rows;
   return {burn,mask:opacity};
@@ -1176,7 +1517,7 @@ async function renderNative(layers,job,{signal,progress} = {}){
   const bitmap = nativeBitmap(surfaceBounds(layers,job),job.dpi);
   const {width,height,stride} = bitmap;
   // One common band height keeps all layers composited in their original order.
-  const scans = layers.map(layer => layer.type === 'image' ? layerScan(layer,bitmap.surface,job.dpi) : null);
+  const scans = layers.map(layer => layer.type === 'image' ? layerScan(layer,bitmap.surface,job.dpi,job.material) : null);
   const rows = Math.max(1,Math.min(Math.floor(NATIVE_BAND_PIXELS/width),
     ...scans.filter(Boolean).map(scan => scan.rows)));
   const text = layers.some(layer => layer.type === 'text') ? checkBandCanvas(width,rows) : null;
@@ -1366,6 +1707,42 @@ async function encodeLargeMockup(bitmap,job,dpi,size,{signal,progress}){
   if (!jpeg) throw new Error('The browser could not encode this JPEG. Lower Mockup DPI or use the engraving PNG.');
   return new Blob([setJpegDpi(new Uint8Array(await jpeg.arrayBuffer()),dpi)],{type:'image/jpeg'});
 }
+
+// Exact engraving raster, black dots on opaque white, no material texture or
+// simulated blur. JPEG is lossy; the native PNG remains the laser master.
+async function encodeWhiteJpeg(bitmap,{signal,progress} = {}){
+  const {width,height,dpi} = bitmap;
+  if (width > 65535 || height > 65535){
+    throw new Error('JPEG supports at most 65,535 pixels per side. Lower Engraving DPI or use PNG.');
+  }
+  let out;
+  try { out = checkBandCanvas(width,height); }
+  catch { throw new Error(`This browser cannot allocate a ${width} × ${height} JPEG. Lower Engraving DPI or use PNG.`); }
+  try {
+    const ctx = out.getContext('2d',{alpha:false});
+    const rows = Math.max(1,Math.floor(NATIVE_BAND_PIXELS/width));
+    for (let y=0;y<height;y+=rows){
+      abortNative(signal);
+      const count = Math.min(rows,height-y);
+      const pixels = ctx.createImageData(width,count), data = pixels.data;
+      for (let dy=0,j=0;dy<count;dy++){
+        for (let x=0;x<width;x++,j+=4){
+          const v = nativeDot(bitmap,x,y+dy) ? 0 : 255;
+          data[j]=data[j+1]=data[j+2]=v;
+          data[j+3]=255;
+        }
+      }
+      ctx.putImageData(pixels,0,y);
+      if (progress) progress((y+count)/height);
+      await nextTask();
+    }
+    abortNative(signal);
+    const jpeg = await new Promise(resolve => out.toBlob(resolve,'image/jpeg',1));
+    abortNative(signal);
+    if (!jpeg) throw new Error('The browser could not encode this JPEG. Lower Engraving DPI or use PNG.');
+    return new Blob([setJpegDpi(new Uint8Array(await jpeg.arrayBuffer()),dpi)],{type:'image/jpeg'});
+  } finally { out.width = 1; }
+}
 </script>
 <script>
 "use strict";
@@ -1378,7 +1755,8 @@ const params = {
   boardOn: false, boardW: 300, boardH: 200, boardRound: false, boardPreview: false,
   engrave: false, exportAlpha: false,
 };
-const defaultEdits = {algo: 'jarvis', brightness: 0, contrast: 0, gamma: 1, usRadius: 0, usAmount: 0};
+const defaultEdits = {algo: 'jarvis', brightness: 0, contrast: 0, gamma: 1, usRadius: 0, usAmount: 0, smartEnhance: false, autoEnhance: false, autoStrength: 70, shadows: 0, midtones: 0, highlights: 0};
+const adjustmentProps = ['brightness','contrast','gamma','usRadius','usAmount','autoStrength','shadows','midtones','highlights'];
 const cropUI = {layer: null, rect: null, scale: 1, drag: null};
 const stage = $('stage'), wrap = $('boardWrap'), preview = $('previewCanvas'), overlay = $('editCanvas');
 const previewArt = canvas(1,1);
@@ -1406,6 +1784,7 @@ function requestPreview(){
   if (!frame) frame = requestAnimationFrame(() => {
     frame = 0;
     drawPreview();
+    if(!state.drag)syncSmartStatus();
   });
 }
 
@@ -1427,6 +1806,7 @@ function previewImage(ctx,layer,scale,look){
   const rasterScale = Math.min(scale, params.dpi/25.4, 1150/Math.max(layer.w,layer.h));
   const key = [Math.round(layer.w*rasterScale),Math.round(layer.h*rasterScale),layer.w,layer.h,
     layer.brightness,layer.contrast,layer.gamma,layer.usRadius,layer.usAmount,layer.algo,
+    layer.smartEnhance,layer.autoEnhance,layer.autoStrength,layer.shadows,layer.midtones,layer.highlights,
     layer.invert, params.material, params.dpi,look].join(':');
   let cache = imageCache.get(layer);
   if (!cache || ((cache.key !== key || cache.crop !== layer.crop) && state.drag?.kind !== 'resize')){
@@ -1447,7 +1827,7 @@ function currentLook(){
 }
 
 function currentNativeKey(){
-  return JSON.stringify([params.dpi,params.boardOn,params.boardW,params.boardH,params.boardRound,
+  return JSON.stringify([params.dpi,params.material,params.boardOn,params.boardW,params.boardH,params.boardRound,
     state.layers.map(layer => {
       if (layer.type !== 'image') return layer;
       if (!sourceIds.has(layer.image)) sourceIds.set(layer.image,++sourceId);
@@ -1926,7 +2306,7 @@ function updateInfo(){
   const {width,height} = outputSize(surface,params.dpi);
   $('pxInfo').textContent = `${width} × ${height} px`;
   $('info').textContent = state.layers.length ? `${round1(surface.w)} × ${round1(surface.h)} mm` : '';
-  $('btnExport').disabled = $('btnMockup').disabled = exporting || !state.layers.length;
+  $('btnExport').disabled = $('btnWhiteJpg').disabled = $('btnMockup').disabled = exporting || !state.layers.length;
 }
 
 function renderLayers(){
@@ -1963,6 +2343,23 @@ function syncGeometry(){
   }
 }
 
+function syncSmartStatus(){
+  const image=currentImage(),button=$('btnSmart'),status=$('smartStatus');
+  if(!image)return;
+  button.textContent=image.smartEnhance?'Switch to manual':'One Click Engrave';
+  button.setAttribute('aria-pressed',String(!!image.smartEnhance));
+  if(!image.smartEnhance){status.textContent='Analyze the photo and automatically select the processing settings.';return;}
+  const recipe=smartRecipeFor(image,params.material,params.dpi);
+  $('algo').value=recipe.preserved?image.algo:recipe.algo;
+  if(recipe.preserved){
+    status.textContent='Original preserved: flat or high-contrast artwork.';
+    return;
+  }
+  status.textContent=recipe.label+' · '+recipe.algo+' · gamma '+recipe.gamma.toFixed(2)+
+    ' · tonal stretch '+Math.round(recipe.stretch*100)+'% · local detail '+Math.round(recipe.localAmount*100)+'% · estimated dots '+Math.round(recipe.coverage*100)+'% (from '+Math.round(recipe.originalCoverage*100)+'%) · '+
+    recipe.candidateCount+' candidates tested. Manual tone sliders remain available.';
+}
+
 function syncInspector(){
 
   const image = currentImage(), text = currentText();
@@ -1971,10 +2368,15 @@ function syncInspector(){
   $('cropCircle').checked = !!image?.crop?.circle;
   $('btnCropReset').disabled = !image?.crop;
   if (image){
-    for (const name of ['brightness','contrast','gamma','usRadius','usAmount']) $(name).value = $(name+'N').value = image[name];
+    for (const name of adjustmentProps) $(name).value = $(name+'N').value = image[name];
+    $('autoEnhance').checked = image.autoEnhance;
+    $('autoEnhance').disabled = !!image.smartEnhance;
+    $('autoStrength').disabled = $('autoStrengthN').disabled = !image.autoEnhance || !!image.smartEnhance;
     $('lockAspect').checked = image.lockAspect;
     $('invert').checked = image.invert;
     $('algo').value = image.algo;
+    $('algo').disabled = !!image.smartEnhance;
+    syncSmartStatus();
     for (const [id,prop] of [['flipX','flipX'],['flipY','flipY']]) $(id).setAttribute('aria-pressed',String(image[prop]));
   }
   if (text){
@@ -2052,7 +2454,7 @@ async function addImages(inputs){
     const shift = n ? 5*((n-1)%4+1) : 0;
     last = {type: 'image',name,image,w,h,x: baseX+shift,y: baseY+shift,rotation: 0,
       flipX: false,flipY: false,lockAspect: true,crop: null,
-      invert: MATERIALS[params.material].invert, ...defaultEdits};
+      invert: MATERIALS[params.material].invert, ...defaultEdits,smartEnhance:$('smartOnImport').checked};
     if (typeof result.value.preparedInvert === 'boolean'){ last.customInvert = true; last.invert = result.value.preparedInvert; }
     state.layers.push(last);
   }
@@ -2403,7 +2805,7 @@ $('btnCenter').onclick = () => {
   requestPreview();
 };
 
-for (const prop of ['brightness','contrast','gamma','usRadius','usAmount']){
+for (const prop of adjustmentProps){
   const slider = $(prop);
   const set = value => {
     if (currentImage()) currentImage()[prop] = value;
@@ -2413,10 +2815,29 @@ for (const prop of ['brightness','contrast','gamma','usRadius','usAmount']){
   slider.oninput = () => set(slider.valueAsNumber);
   bindNumber(prop+'N',set);
 }
+$('btnSmart').onclick = () => {
+  const image=currentImage();
+  if(!image)return;
+  image.smartEnhance=!image.smartEnhance;
+  if(image.smartEnhance){
+    // Existing manual controls stay as fine tuning; avoid stacking legacy auto.
+    image.autoEnhance=false;
+  }
+  syncInspector();requestPreview();
+};
+$('autoEnhance').onchange = e => {
+  const image = currentImage();
+  if (!image) return;
+  image.autoEnhance = e.target.checked;
+  syncInspector();
+  requestPreview();
+};
 $('btnResetAdj').onclick = () => {
   const image = currentImage();
   if (!image) return;
-  for (const name of ['brightness','contrast','gamma','usRadius','usAmount']) image[name] = defaultEdits[name];
+  for (const name of adjustmentProps) image[name] = defaultEdits[name];
+  image.autoEnhance = false;
+  image.smartEnhance = false;
   syncInspector();
   requestPreview();
 };
@@ -2542,7 +2963,7 @@ $('clearGuides').onclick = () => {
 let exporting = false;
 let exportController;
 $('cancelExport').onclick = () => exportController?.abort();
-async function download(mockup){
+async function download(mockup,whiteJpg = false){
   if (exporting || !state.layers.length) return;
   const job = {...params,exportAlpha: $('exportAlpha').checked};
   const layers = state.layers.map(layer => ({...layer}));
@@ -2557,13 +2978,13 @@ async function download(mockup){
   $('cancelExport').hidden = false;
   exporting = true;
   const status = $('exportStatus');
-  status.textContent = `Rendering ${mockup ? 'mockup' : 'engraving'} at ${dpi} DPI…`;
+  status.textContent = `Rendering ${mockup ? 'mockup' : whiteJpg ? 'white JPG' : 'engraving'} at ${dpi} DPI…`;
   updateInfo();
   try {
     await nextTask();
     if (mockup) await MATERIAL_PHOTOS[job.material]?.ready;
     const {blob,filename} = await renderDownload(layers,job,dpi,mockup,{
-      bitmap: ready, signal: controller.signal,
+      bitmap: ready, whiteJpg, signal: controller.signal,
       progress: value => { status.textContent = `Rendering ${dpi} DPI · ${Math.round(value*100)}%`; }
     });
     abortNative(controller.signal);
@@ -2584,6 +3005,7 @@ async function download(mockup){
 }
 $('btnExport').onclick = () => download(false);
 $('btnMockup').onclick = () => download(true);
+$('btnWhiteJpg').onclick = () => download(false,true);
 
 syncBoard();
 selectLayer(null);

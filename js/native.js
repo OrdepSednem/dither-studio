@@ -30,22 +30,25 @@ function nativeBitmap(surface,dpi){
   return {surface,dpi,width,height,stride,bits: new Uint8Array(stride*height)};
 }
 
-function layerScan(layer,surface,dpi){
+function layerScan(layer,surface,dpi,material){
   const scale = dpi/25.4;
   const region = exportRegion(layer,surface,scale);
   if (!region) return null;
   const {width,height} = outputSize(region,dpi);
   const blurry = sigma => boxesForGauss(sigma,3).reduce((sum,size) => sum+(size-1)/2,0);
   const unsharp = layer.usRadius > 0 && layer.usAmount > 0 ? blurry(layer.usRadius/2) : 0;
-  const sketch = layer.algo === 'sketch' ? blurry(Math.max(2,Math.min(width,height)*0.008)) : 0;
-  const halo = unsharp+sketch;
+  const settings = photoSettings(layer,material,dpi);
+  const sketch = settings.algo === 'sketch' ? blurry(Math.max(2,Math.min(width,height)*0.008)) : 0;
+  const detail = settings.photoDetail?.amount > 0 ? blurry(settings.photoDetail.sigma) : 0;
+  const local = settings.smartLocal?.amount > 0 ? blurry(settings.smartLocal.sigma) : 0;
+  const halo = unsharp+sketch+detail+local;
   const workRows = Math.floor(PREPROCESS_PIXELS/width);
   const available = workRows >= height ? height : workRows-2-2*halo;
   if (available < 1){
     throw new Error('These blur settings need an oversized work band. Reduce sharpening radius, choose a simpler algorithm, or lower Engraving DPI.');
   }
   const rows = Math.max(1,Math.min(Math.floor(NATIVE_BAND_PIXELS/width),available));
-  return {layer,region,width,height,halo,rows,scale,y:0,
+  return {layer,settings,region,width,height,halo,rows,scale,y:0,
     x0: Math.round((region.x-surface.x)*scale),y0: Math.round((region.y-surface.y)*scale)};
 }
 
@@ -64,14 +67,14 @@ function prepareLayerBand(scan,rows){
   ctx.imageSmoothingQuality = 'high';
   ctx.setTransform(scale,0,0,scale,-region.x*scale,-region.y*scale-start);
   drawSource(ctx,layer);
-  const {gray,mask} = prepareDither(ctx.getImageData(0,0,width,need),layer,1,height);
+  const {gray,mask} = prepareDither(ctx.getImageData(0,0,width,need),scan.settings,1,height);
   const first = (y-start)*width;
   const last = first+Math.min(rows+2,height-y)*width;
   const samples = gray.subarray(first,last);
   const opacity = mask.subarray(first,last);
   // Diffusion has already modified the first two future rows.
   if (scan.carry) samples.set(scan.carry);
-  const burn = ditherRows(samples,width,samples.length/width,opacity,layer.algo,rows,y);
+  const burn = ditherRows(samples,width,samples.length/width,opacity,scan.settings.algo,rows,y);
   scan.carry = samples.slice(rows*width);
   scan.y += rows;
   return {burn,mask:opacity};
@@ -106,7 +109,7 @@ async function renderNative(layers,job,{signal,progress} = {}){
   const bitmap = nativeBitmap(surfaceBounds(layers,job),job.dpi);
   const {width,height,stride} = bitmap;
   // One common band height keeps all layers composited in their original order.
-  const scans = layers.map(layer => layer.type === 'image' ? layerScan(layer,bitmap.surface,job.dpi) : null);
+  const scans = layers.map(layer => layer.type === 'image' ? layerScan(layer,bitmap.surface,job.dpi,job.material) : null);
   const rows = Math.max(1,Math.min(Math.floor(NATIVE_BAND_PIXELS/width),
     ...scans.filter(Boolean).map(scan => scan.rows)));
   const text = layers.some(layer => layer.type === 'text') ? checkBandCanvas(width,rows) : null;
@@ -295,4 +298,40 @@ async function encodeLargeMockup(bitmap,job,dpi,size,{signal,progress}){
   out.width = 1;
   if (!jpeg) throw new Error('The browser could not encode this JPEG. Lower Mockup DPI or use the engraving PNG.');
   return new Blob([setJpegDpi(new Uint8Array(await jpeg.arrayBuffer()),dpi)],{type:'image/jpeg'});
+}
+
+// Exact engraving raster, black dots on opaque white, no material texture or
+// simulated blur. JPEG is lossy; the native PNG remains the laser master.
+async function encodeWhiteJpeg(bitmap,{signal,progress} = {}){
+  const {width,height,dpi} = bitmap;
+  if (width > 65535 || height > 65535){
+    throw new Error('JPEG supports at most 65,535 pixels per side. Lower Engraving DPI or use PNG.');
+  }
+  let out;
+  try { out = checkBandCanvas(width,height); }
+  catch { throw new Error(`This browser cannot allocate a ${width} × ${height} JPEG. Lower Engraving DPI or use PNG.`); }
+  try {
+    const ctx = out.getContext('2d',{alpha:false});
+    const rows = Math.max(1,Math.floor(NATIVE_BAND_PIXELS/width));
+    for (let y=0;y<height;y+=rows){
+      abortNative(signal);
+      const count = Math.min(rows,height-y);
+      const pixels = ctx.createImageData(width,count), data = pixels.data;
+      for (let dy=0,j=0;dy<count;dy++){
+        for (let x=0;x<width;x++,j+=4){
+          const v = nativeDot(bitmap,x,y+dy) ? 0 : 255;
+          data[j]=data[j+1]=data[j+2]=v;
+          data[j+3]=255;
+        }
+      }
+      ctx.putImageData(pixels,0,y);
+      if (progress) progress((y+count)/height);
+      await nextTask();
+    }
+    abortNative(signal);
+    const jpeg = await new Promise(resolve => out.toBlob(resolve,'image/jpeg',1));
+    abortNative(signal);
+    if (!jpeg) throw new Error('The browser could not encode this JPEG. Lower Engraving DPI or use PNG.');
+    return new Blob([setJpegDpi(new Uint8Array(await jpeg.arrayBuffer()),dpi)],{type:'image/jpeg'});
+  } finally { out.width = 1; }
 }

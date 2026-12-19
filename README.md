@@ -22,11 +22,27 @@ Prepares photos for laser engraving the same way paid/online tools like imag-r d
 
 > imag-r's algorithm names (Norton, Kasia, Baning…) are proprietary presets built on the open algorithms above. Jarvis / Stucki give the smooth photographic look; "Norton" = white tile material + invert.
 
+## One Click Engrave (3.0, experimental)
+
+Newly imported images are analyzed automatically when **One Click Engrave on import** is checked (default). For an existing photo, use **One Click Engrave** in its layer inspector. The tool analyzes a bounded, transparency-aware sample at the intended engraving scale, estimates a material-dependent target dot density, solves an adaptive gamma curve, and evaluates five tonal/local-contrast recipes with both Jarvis and Stucki. The scoring considers tonal clipping, estimated dot coverage, local detail and the averaged dither result. It shows the chosen recipe, gamma, tonal stretch, local contrast and estimated coverage. Flat, binary or empty artwork is preserved.
+
+The recipe is recalculated when material, polarity, crop, physical size or DPI changes. The same recipe is reused for every native render band, preview and export. **Switch to manual** turns it off; the original controls, 2.0 Auto Enhance, PNG, white JPG and mockup JPG remain available. Manual adjustments can fine-tune the automatically processed photo. White MDF includes a light-background preview and an experimental adaptive dot-density cap (v3.1). Based on the Atlantis engraving series, dark photographic subjects near mean luminance 35 target about 35% dots; the cap increases gradually to 54% at mean luminance 120. It never forces light subjects to gain dot density. Other material profiles are unchanged. This is a preliminary calibration from one image, and its test labels were likely swapped. Density targets are heuristics, not machine calibration, and the score is not a guarantee of physical engraving quality.
+
+Test with `node --test tests/*.test.cjs`. With optional `@napi-rs/canvas`, run `node tests/smart-native-check.cjs` for a native raster check. An optional image path and output PNG path allow testing a private photo without placing it in the repository.
+
+## Photo enhancement (experimental)
+
+In **Adjustments**, enable **Auto Enhance (material-aware)** for a photo layer. It uses a shared, transparency-aware histogram of the source crop, a conservative tone profile for the selected material, and thresholded detail recovery. Strength controls the automatic treatment; Shadows, Midtones and Highlights are independent manual controls. Turn Auto Enhance off (and reset manual controls if needed) to compare with the original processing.
+
+All processing stays local. The material profiles are starting points, not measured laser settings: use a small test engraving before production. The source crop histogram is reused for every native render band, avoiding local contrast changes at band boundaries. The engraving PNG remains one-bit at the chosen DPI. **Download white JPG** exports the same engraving raster as an opaque black-on-white JPEG at Engraving DPI (with embedded density), without a material texture or simulated burn. JPEG is lossy; use PNG for the exact engraving master.
+
+Run the engine regression tests with `node --test tests/photo-engine.test.cjs`. For an optional native raster/PNG integration check, install `@napi-rs/canvas` in a temporary development environment and run `node tests/photo-native-check.cjs` and `node tests/white-jpeg-check.cjs` from the repository root. Rebuild the portable HTML with `node build-portable.js`.
+
 ## Running it
 
 **Easiest:** download [`dist/dither-studio-portable.html`](dist/dither-studio-portable.html) — a single self-contained file with everything embedded. Works from your desktop with no internet connection.
 
-**From source:** clone the repo and open `dither-studio.html` in any modern browser.
+**From source:** clone the repo and open `index.html` (or `dither-studio.html`) in any modern browser. For web hosting, upload the source files and their asset directories together; `index.html` opens the studio directly. The build command synchronizes both entry points. Both include a noindex/nofollow robots directive. To restrict crawler access to a hosted subdirectory, configure the domain-root robots.txt separately.
 
 **Rebuilding the portable file** after editing the source:
 

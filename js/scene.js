@@ -43,6 +43,63 @@ function drawSource(ctx, layer){
   ctx.restore();
 }
 
+// A single bounded histogram per source crop, reused for all render bands
+// and preview resolutions. Never normalize individual bands independently.
+const photoStatsCache = new WeakMap();
+function sourcePhotoStats(layer){
+  const crop = imageRegion(layer);
+  const key = JSON.stringify(crop);
+  let cached = photoStatsCache.get(layer.image);
+  if (cached?.key === key) return cached.stats;
+  const factor = Math.min(1,512/Math.max(crop.w,crop.h));
+  const w = Math.max(1,Math.round(crop.w*factor));
+  const h = Math.max(1,Math.round(crop.h*factor));
+  const sample = canvas(w,h);
+  const ctx = sample.getContext('2d',{willReadFrequently:true});
+  ctx.imageSmoothingQuality = 'high';
+  drawSource(ctx,{...layer,x:w/2,y:h/2,w,h,rotation:0,flipX:false,flipY:false});
+  const stats = photoHistogram(ctx.getImageData(0,0,w,h));
+  photoStatsCache.set(layer.image,{key,stats});
+  return stats;
+}
+const smartRecipeCache = new WeakMap();
+function smartRecipeFor(layer,material,dpi){
+  const crop=imageRegion(layer);
+  // Size and DPI affect the physical filter radius; crop and polarity affect
+  // histogram analysis. Keep a small bounded cache across preview/export.
+  const key=JSON.stringify([crop,layer.w,layer.h,material,dpi,!!layer.invert]);
+  let entries=smartRecipeCache.get(layer.image);
+  if(!entries){entries=new Map();smartRecipeCache.set(layer.image,entries);}
+  if(entries.has(key))return entries.get(key);
+  const nativeW=Math.max(1,Math.round(layer.w*dpi/25.4)),nativeH=Math.max(1,Math.round(layer.h*dpi/25.4));
+  const factor=Math.min(1,160/Math.max(nativeW,nativeH));
+  const w=Math.max(1,Math.round(nativeW*factor)),h=Math.max(1,Math.round(nativeH*factor));
+  const sample=canvas(w,h),ctx=sample.getContext('2d',{willReadFrequently:true});
+  ctx.imageSmoothingQuality='high';
+  drawSource(ctx,{...layer,x:w/2,y:h/2,w,h,rotation:0,flipX:false,flipY:false});
+  const result=chooseSmartRecipe(ctx.getImageData(0,0,w,h),{
+    material,invert:layer.invert,dpi,widthMm:layer.w,heightMm:layer.h});
+  if(entries.size>=4)entries.delete(entries.keys().next().value);
+  entries.set(key,result);
+  return result;
+}
+function photoSettings(layer,material,dpi=254){
+  if(layer.smartEnhance){
+    const recipe=smartRecipeFor(layer,material,dpi);
+    const manual={...layer,autoEnhance:false};
+    const tone=layer.shadows||layer.midtones||layer.highlights;
+    return {...manual,
+      ...(recipe.preserved?{}:{smartLut:recipe.lut,smartLocal:{sigma:recipe.localSigma,amount:recipe.localAmount},
+        algo:recipe.algo}),
+      ...(tone?{photoLut:photoToneLut(manual,null,material)}:{})};
+  }
+  const auto = layer.autoEnhance && layer.autoStrength > 0;
+  if (!auto && !layer.shadows && !layer.midtones && !layer.highlights) return layer;
+  return {...layer,
+    photoLut:photoToneLut(layer,auto ? sourcePhotoStats(layer) : null,material),
+    photoDetail:photoDetail(layer,material)};
+}
+
 function rasterImage(layer, region, scale, job, look){
   const w = Math.max(1, Math.round(region.w*scale));
   const h = Math.max(1, Math.round(region.h*scale));
@@ -52,7 +109,7 @@ function rasterImage(layer, region, scale, job, look){
   const scaleX = w/region.w, scaleY = h/region.h;
   ctx.setTransform(scaleX, 0, 0, scaleY, -region.x*scaleX, -region.y*scaleY);
   drawSource(ctx, layer);
-  const {burn, mask} = ditherPixels(ctx.getImageData(0, 0, w, h), layer, scale/(job.dpi/25.4));
+  const {burn, mask} = ditherPixels(ctx.getImageData(0, 0, w, h), photoSettings(layer,job.material,job.dpi), scale/(job.dpi/25.4));
   const coverage = look === 'engraved' ? gaussianBlur(Float32Array.from(burn),
     w, h, Math.max(0.7, 0.08*scale)) : burn;
   const material = MATERIALS[job.material];

@@ -2,9 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Laser Dither Studio</title>
-<link rel="stylesheet" href="css/style.css?v=native3">
+<link rel="stylesheet" href="css/style.css?v=smart31">
 </head>
 <body>
 
@@ -24,6 +25,7 @@
         <button id="prepareOpen" aria-haspopup="dialog">Prepare image before import</button></div><div class="btnrow"><button id="btnAddText">Add text</button>
         <button id="btnSample">Test image</button>
       </div>
+      <label class="check"><input type="checkbox" id="smartOnImport" checked> One Click Engrave on import</label>
       <input type="file" id="fileInput" accept="image/*" multiple hidden>
       <div id="layerList" aria-label="Layers, top to bottom"></div>
       <div class="btnrow">
@@ -34,6 +36,12 @@
     </div>
 
     <div id="imageEditor" hidden>
+
+    <div class="sec">
+      <h2>One Click Engrave</h2>
+      <div class="btnrow"><button id="btnSmart" class="primary" aria-pressed="false">One Click Engrave</button></div>
+      <p class="hint" id="smartStatus" role="status">Analyze the photo and automatically select the processing settings.</p>
+    </div>
 
     <div class="sec">
       <h2>Image transform</h2>
@@ -65,6 +73,12 @@
 
     <div class="sec">
       <h2>Adjustments</h2>
+      <label class="check"><input type="checkbox" id="autoEnhance"> Auto Enhance (material-aware)</label>
+      <p class="hint">Automatically balances photo tones and detail for the selected material. Switch off to compare the original processing.</p>
+      <div class="sliderRow"><label for="autoStrength">Strength</label><input type="range" id="autoStrength" min="0" max="100" step="1" value="70"><input type="number" aria-label="Strength value" id="autoStrengthN" min="0" max="100" step="1" value="70"></div>
+      <div class="sliderRow"><label for="shadows">Shadows</label><input type="range" id="shadows" min="-100" max="100" step="1" value="0"><input type="number" aria-label="Shadows value" id="shadowsN" min="-100" max="100" step="1" value="0"></div>
+      <div class="sliderRow"><label for="midtones">Midtones</label><input type="range" id="midtones" min="-100" max="100" step="1" value="0"><input type="number" aria-label="Midtones value" id="midtonesN" min="-100" max="100" step="1" value="0"></div>
+      <div class="sliderRow"><label for="highlights">Highlights</label><input type="range" id="highlights" min="-100" max="100" step="1" value="0"><input type="number" aria-label="Highlights value" id="highlightsN" min="-100" max="100" step="1" value="0"></div>
       <div class="sliderRow"><label>Brightness</label><input type="range" id="brightness" min="-100" max="100" step="1" value="0"><input type="number" id="brightnessN" min="-100" max="100" step="1" value="0"></div>
       <div class="sliderRow"><label>Contrast</label><input type="range" id="contrast" min="-100" max="100" step="1" value="0"><input type="number" id="contrastN" min="-100" max="100" step="1" value="0"></div>
       <div class="sliderRow"><label>Gamma</label><input type="range" id="gamma" min="0.1" max="3" step="0.01" value="1"><input type="number" id="gammaN" min="0.1" max="3" step="0.01" value="1"></div>
@@ -126,6 +140,7 @@
       <h2>Material</h2>
       <select id="material">
         <option value="mdf">MDF</option>
+        <option value="mdfwhite">White MDF</option>
         <option value="birch">Birchwood</option>
         <option value="rimu">Rimu</option>
         <option value="slate">Black slate</option>
@@ -166,7 +181,10 @@
       <div class="row"><label for="mockupDpi">Mockup DPI</label><input type="number" id="mockupDpi" min="10" max="1200" step="1" value="300"></div>
       <label class="check"><input type="checkbox" id="exportAlpha"> Transparent PNG background</label>
       <div class="btnrow">
-        <button id="btnExport" class="primary" disabled>Download PNG</button>
+        <button id="btnExport" disabled>Download PNG</button>
+        <button id="btnWhiteJpg" class="primary" disabled>Download white JPG</button>
+      </div>
+      <div class="btnrow">
         <button id="btnMockup" disabled>Download mockup JPG</button>
       </div>
       <button id="cancelExport" hidden>Cancel export</button>
@@ -231,11 +249,11 @@
 
 <script src="js/backgrounds.js"></script>
 <script src="js/materials.js"></script>
-<script src="js/engine.js?v=native3"></script>
-<script src="js/scene.js?v=native3"></script>
-<script src="js/export.js?v=native3"></script>
-<script src="js/native.js?v=native3"></script>
-<script src="js/app.js?v=native3"></script>
+<script src="js/engine.js?v=smart31"></script>
+<script src="js/scene.js?v=smart31"></script>
+<script src="js/export.js?v=smart31"></script>
+<script src="js/native.js?v=smart31"></script>
+<script src="js/app.js?v=smart31"></script>
 <script src="js/workedit.js?v=preimport1"></script></body>
 </html>
 

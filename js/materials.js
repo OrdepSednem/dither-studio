@@ -2,6 +2,7 @@
 /* ---------------- materials ---------------- */
 const MATERIALS = {
   mdf:    {burn:'#3a220e', invert:false, alpha:235},
+  mdfwhite:{burn:'#25211d', invert:false, alpha:245},
   birch:  {burn:'#3a220e', invert:false, alpha:235},
   rimu:   {burn:'#3a220e', invert:false, alpha:235},
   slate:  {burn:'#d3d7da', invert:true,  alpha:225},
@@ -31,6 +32,10 @@ function materialTile(mat){
   };
 
   switch(mat){
+    case 'mdfwhite': {
+      x.fillStyle='#f9f8f6';x.fillRect(0,0,S,S);
+      break;
+    }
     case 'mdf':
     case 'birch':
     case 'rimu': {
