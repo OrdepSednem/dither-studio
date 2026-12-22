@@ -38,9 +38,17 @@ All processing stays local. The material profiles are starting points, not measu
 
 Run the engine regression tests with `node --test tests/photo-engine.test.cjs`. For an optional native raster/PNG integration check, install `@napi-rs/canvas` in a temporary development environment and run `node tests/photo-native-check.cjs` and `node tests/white-jpeg-check.cjs` from the repository root. Rebuild the portable HTML with `node build-portable.js`.
 
+## Remove background (3.2, experimental)
+
+Open **Remove background** in Layers, choose a photo or use the selected image layer, then click **Remove background**. Compare the cutout with the original; use **Erase**, **Restore**, brush size, **Undo** and **Reset mask** to refine it. You can also start with **Edit mask manually** without any AI download. Import the cutout (or replace the selected layer while retaining its size, position, crop and adjustments), download a transparent PNG, or keep the original. The existing One Click Engrave workflow is unchanged; new imports follow its auto-on-import setting.
+
+The local AI uses U²-Net-small (general salient-object segmentation, Apache-2.0) and ONNX Runtime Web 1.22.0 (MIT). It downloads a 4.6 MB model plus the runtime on first use; subsequent loads use the browser cache when available. Photos and masks are processed on-device. Only static model/runtime assets are requested from Hugging Face and jsDelivr; no inference service, account or API key is used. The model file is verified with SHA-256 before use. AI requires a modern browser on HTTPS or localhost, connectivity for uncached assets, and permission to load the CDN and create a Blob worker. Other studio features still work offline. Fine detail (hair, whiskers, overlapping subjects) can require brush corrections; check the result before engraving.
+
+Model: [U²-Net](https://github.com/xuebinqin/U-2-Net) by Qin et al., *Going Deeper with Nested U-Structure for Salient Object Detection* (Pattern Recognition, 2020); [ONNX conversion and license](https://huggingface.co/nfa04/u2netp-onnx). Runtime: [ONNX Runtime](https://github.com/microsoft/onnxruntime). Neither is bundled into the repository; they load only when requested. The source photo's dimensions and existing transparency are retained, and only its alpha channel is masked. Photos larger than 24 MP or 8192 pixels on either side need resizing before use.
+
 ## Running it
 
-**Easiest:** download [`dist/dither-studio-portable.html`](dist/dither-studio-portable.html) — a single self-contained file with everything embedded. Works from your desktop with no internet connection.
+**Easiest:** download [`dist/dither-studio-portable.html`](dist/dither-studio-portable.html) — a single self-contained file with everything embedded. Works from your desktop with no internet connection for the engraving tools. Remove Background AI requires its separate runtime/model download and a secure browser context.
 
 **From source:** clone the repo and open `index.html` (or `dither-studio.html`) in any modern browser. For web hosting, upload the source files and their asset directories together; `index.html` opens the studio directly. The build command synchronizes both entry points. Both include a noindex/nofollow robots directive. To restrict crawler access to a hosted subdirectory, configure the domain-root robots.txt separately.
 

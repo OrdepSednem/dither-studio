@@ -5,7 +5,7 @@
 <meta name="robots" content="noindex, nofollow">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Laser Dither Studio</title>
-<link rel="stylesheet" href="css/style.css?v=smart31">
+<link rel="stylesheet" href="css/style.css?v=bg32">
 </head>
 <body>
 
@@ -22,7 +22,8 @@
       <h2>Layers</h2>
       <div class="btnrow">
         <button id="btnOpen" class="primary">Add images…</button>
-        <button id="prepareOpen" aria-haspopup="dialog">Prepare image before import</button></div><div class="btnrow"><button id="btnAddText">Add text</button>
+        <button id="prepareOpen" aria-haspopup="dialog">Prepare image before import</button></div>
+      <div class="btnrow"><button id="bgOpen" aria-haspopup="dialog">Remove background</button></div><div class="btnrow"><button id="btnAddText">Add text</button>
         <button id="btnSample">Test image</button>
       </div>
       <label class="check"><input type="checkbox" id="smartOnImport" checked> One Click Engrave on import</label>
@@ -247,6 +248,35 @@
   </div><p id="workStatus" role="status"></p>
 </dialog>
 
+<dialog id="bgPanel" aria-labelledby="bgTitle">
+  <div class="workHead"><h2 id="bgTitle">Remove background</h2><button id="bgClose">Close</button></div>
+  <div class="bgSourceRow">
+    <label>Choose photo <input id="bgFile" type="file" accept="image/*"></label>
+    <button id="bgSelected">Use selected layer</button>
+    <button id="bgRun" class="primary" disabled>Remove background</button>
+  </div>
+  <p class="bgHint">AI runs on your device. First use downloads the model (4.6 MB) and the AI runtime. No photo is uploaded.</p>
+  <p id="bgStatus" role="status" aria-live="polite">Choose a photo to begin.</p>
+  <progress id="bgProgress" hidden></progress>
+  <div id="bgWorkspace" hidden>
+    <div class="bgCompare">
+      <figure><figcaption>Original</figcaption><canvas id="bgOriginal" aria-label="Original photo"></canvas></figure>
+      <figure><figcaption>Background removed</figcaption><canvas id="bgPreview" aria-label="Background removal preview; paint to erase or restore"></canvas></figure>
+    </div>
+    <div id="bgTools" hidden>
+      <div class="btnrow bgBrush"><button id="bgErase" aria-pressed="true">Erase</button><button id="bgRestore" aria-pressed="false">Restore</button>
+      <label>Brush <input id="bgSize" type="range" min="1" max="25" value="6" aria-label="Brush size"></label><button id="bgUndo">Undo</button><button id="bgReset">Reset mask</button></div>
+      <p class="bgHint">Paint on the right preview to refine the cutout. The original photo is unchanged.</p>
+    </div>
+    <div class="btnrow bgActions">
+      <button id="bgManual">Edit mask manually</button>
+      <button id="bgSave" disabled>Download transparent PNG</button>
+      <button id="bgApply" class="primary" disabled>Import cutout</button>
+      <button id="bgKeep">Keep original / import</button>
+    </div>
+  </div>
+</dialog>
+
 <script src="js/backgrounds.js"></script>
 <script src="js/materials.js"></script>
 <script src="js/engine.js?v=smart31"></script>
@@ -254,7 +284,8 @@
 <script src="js/export.js?v=smart31"></script>
 <script src="js/native.js?v=smart31"></script>
 <script src="js/app.js?v=smart31"></script>
-<script src="js/workedit.js?v=preimport1"></script></body>
+<script src="js/workedit.js?v=preimport1"></script>
+<script src="js/bgremove.js?v=bg32"></script></body>
 </html>
 
 
